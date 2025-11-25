@@ -1,0 +1,4 @@
+defaults:
+  - cost_function: cost_exp0_5_lnorm_p_dist_exp2
+
+_target_: src.methods.discrepancy.common.kernel.CostKernel

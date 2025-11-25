@@ -1,0 +1,3 @@
+_target_: src.methods.discrepancy.fit_kernel.DiscrepancyLoss
+alpha: 1
+beta: 0

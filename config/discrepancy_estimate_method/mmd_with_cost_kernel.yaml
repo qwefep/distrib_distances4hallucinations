@@ -1,0 +1,4 @@
+defaults:
+  - kernel: cost_kernel
+_target_: src.methods.discrepancy.common.discrepancy_estimate_methods.MMD
+kernel: ${method.discrepancy_detector.common.discrepancy_estimate_method.kernel}

@@ -1,0 +1,9 @@
+_target_: src.methods.discrepancy.fit_kernel.modules.RNNModule
+data_space_dim: 128
+latent_space_dim: 8
+encoder_rnn_hid_dim: 32
+decoder_rnn_hid_dim: 32
+cell_type: "GRU"
+n_layers: 1
+bidirectional: False
+bias: False

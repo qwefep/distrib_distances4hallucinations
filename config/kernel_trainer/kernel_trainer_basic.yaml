@@ -1,0 +1,23 @@
+defaults:
+  - module: rnn_module
+  - loss_calculator: basic
+  - /method@detector: mmd_detector_basic
+
+
+_target_: src.methods.discrepancy.fit_kernel.KernelTrainer
+n_epochs: 70
+batch_size: 128
+learning_rate: 1e-4
+device: "cuda:6"
+enc_dec_module_dir: "./kernel_fit_checkpoints/enc_dec_modules/"
+encoder_dir: "./kernel_fit_checkpoints/encoders/"
+weight_decay: 1e-6
+val_size: 0.25
+n_sites: -1
+clip_grad: True
+clip_grad_max_norm: 10
+early_stopping_patience: 15
+scheduler_patience: 3
+scheduler_factor: 0.5
+min_roc_auc_uplift: 0.001
+log_progress: True

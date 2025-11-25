@@ -1,0 +1,11 @@
+_target_: src.methods.discrepancy.common.discrepancy_estimate_methods.BootstrappedMMD
+kernel: ${kernel}
+unbiased: true
+bootstrap_seed: 42
+n_bootstrap_samples: 5000
+bootstrap_batch_size: 1024
+discrepancy_type: "reversed p-values"
+bootstrap_type: "wild"
+weight_type: "ar"
+ar_rho: null
+ar_effective_length: 1

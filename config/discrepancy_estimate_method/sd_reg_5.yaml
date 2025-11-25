@@ -1,0 +1,7 @@
+defaults:
+  - /method/discrepancy/common/cost_function@cost_function: cost_exp2_lnorm_p_dist_inf
+
+_target_: src.methods.discrepancy.common.discrepancy_estimate_methods.SinkhornDivergenceDualModule
+L_steps: 30
+regularize_coef: 5
+convergence_epsilon: 1e-5

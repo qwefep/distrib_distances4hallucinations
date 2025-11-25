@@ -1,0 +1,15 @@
+_target_: src.methods.discrepancy.detectors.DiscrepancyBasedDetector
+discrepancy_estimate_method: ${discrepancy_estimate_method}
+strategy: "unsupervised"
+sites_selection: true
+max_num_sites: 6
+model_name: ${model_name}
+analysis_sites: "all_heads"
+analysis_sites_batch_size: 32
+dtype: float16
+llm_inference_device: ${llm_inference_device}
+discrepancy_calculating_device: ${discrepancy_calculating_device}
+save_hidden_device: false
+verbose_caching_process: false
+do_caching_process: False
+tqdm_disable: false
