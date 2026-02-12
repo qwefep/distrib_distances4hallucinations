@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 from loguru import logger
 from sklearn.model_selection import train_test_split
-
+import ast
 from .dataset_abc import HallucinationDetectionDataset
 
 
@@ -45,6 +45,7 @@ class RAGTruth(HallucinationDetectionDataset):
     source_dir: str = "data/raw/RAGTruth"
     save_dir: str = "data/processed/RAGTruth"
     val_size: int | float = 100
+    test_size: int | float = 0.3
     random_state: int = 42
     split: str = "default"
 
@@ -189,7 +190,6 @@ class RAGTruth(HallucinationDetectionDataset):
                 tmp = tmp[tmp["length"] <= 1450]
                 tmp.sort_values(by=["length"], ascending=False, inplace=True)
                 tmp.drop(columns=["length"], inplace=True)
-
         return tmp
 
     def save_data(self, df: pd.DataFrame) -> None:
@@ -240,12 +240,28 @@ class RAGTruth(HallucinationDetectionDataset):
         """  # noqa: D401
         indices = np.arange(len(df))  # Create an array of integer indices
         #self.val_size = len(indices)
-        if self.val_size == len(indices):
-            return None, indices
-        train_test_indices, val_indices = train_test_split(
-            indices, test_size=self.val_size, random_state=self.random_state
-        )
-        return train_test_indices, val_indices
+        if self.val_size >= len(indices):
+            return None, None, indices
+        try:
+            train_test_indices, val_indices = train_test_split(
+                indices, test_size=self.val_size, random_state=self.random_state
+            )
+            train_indices, test_indices = train_test_split(
+                train_test_indices, test_size=self.test_size, random_state=self.random_state
+            )
+        except:
+            return None, None, None
+        return train_indices, val_indices, test_indices
+    
+    def process_labels(self, df: pd.DataFrame):
+        def extract_hallu_char_idxs(labels: tp.List) -> tp.List:
+            hallu_char_idxs = []
+            for label in labels:
+                hallu_char_idxs.extend(list(range(label["start"], label["end"])))
+            return hallu_char_idxs
+        df_ = df.copy()
+        df_["hallu_char_idxs"] = df_["labels"].apply(extract_hallu_char_idxs)
+        return df_
 
     def process(
         self,
@@ -277,7 +293,7 @@ class RAGTruth(HallucinationDetectionDataset):
 
             # Filter and label the data
             tmp = self.filter_and_label_data(source_df, responses_df)
-
+            tmp = self.process_labels(tmp)
             # Save the processed data
             self.save_data(tmp)
             logger.info("Processed data is saved successfully!")
@@ -285,7 +301,7 @@ class RAGTruth(HallucinationDetectionDataset):
         # add dataset name
         tmp["name"] = "ragtruth"
         # Split the data into train and test sets
-        train_indices, test_indices = self.split_data(tmp)
+        train_indices, val_indices, test_indices = self.split_data(tmp)
         X, y = tmp.drop(columns=["is_hal"]), tmp["is_hal"]
 
-        return X, y, train_indices, test_indices
+        return X, y, train_indices, val_indices, test_indices

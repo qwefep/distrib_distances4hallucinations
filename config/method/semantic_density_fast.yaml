@@ -1,0 +1,21 @@
+_target_: src.methods.SemanticDensityFast
+model_name: ${model_name}
+dtype: float16
+device: ${device}
+
+num_references: 6
+max_new_tokens: 256
+
+# NLI model
+nli_model_id: "microsoft/deberta-v2-xlarge-mnli"
+bidirectional_nli: true
+
+return_hallucination_score: true
+
+temperature: 1
+diversity_penalty: 0.3
+
+llm_gen_batch_size: 1
+llm_likelihood_batch_size: 8
+nli_batch_size: 16
+max_nli_length: 256

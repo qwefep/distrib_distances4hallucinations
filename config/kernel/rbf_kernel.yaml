@@ -2,5 +2,6 @@ _target_: src.methods.discrepancy.common.kernel.RBFKernel
 n_kernels: 1
 mul_factor: 2.0
 bandwidth: null
-bandwidth_heuristic: "median"
+bandwidth_heuristic: "mean" # "mean" # "median"
+bandwidth_mode: "powered" # "classical" # "powered"
 p_norm_distance: 2

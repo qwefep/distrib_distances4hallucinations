@@ -65,7 +65,7 @@ def get_dataframe_hiddens(
 ) -> list[tuple[torch.Tensor, torch.Tensor]]:
 
     hiddens = []
-    for i in tqdm(range(len(X)), disable=tqdm_disable):
+    for i in tqdm(range(len(X)), disable=tqdm_disable, desc="Layers hiddens extracting"):
         prompt = X["prompt"].iloc[i]
         response = X["response"].iloc[i]
         cache_name = get_sample_cache_name(
@@ -168,6 +168,7 @@ def get_token_distributions(
     hash: Optional[str] = None,
     cache_name: Optional[str] = None,
     cache_dir: Optional[str] = None,
+    do_caching_process: bool = True
 ) -> list[torch.Tensor]:
     """Retrieve the distribution on each token of the model for each input in the DataFrame."""
     logits_list = []
@@ -188,7 +189,11 @@ def get_generated_responses(
     cache_dir: Optional[str] = None,
 ):
     generated_responses = []
-    for responses in model.generate_llm_responses(X):
+    for responses in tqdm(
+        model.generate_llm_responses(X),
+        total=len(X),
+        desc="Generate responses"
+    ):
         generated_responses.append(responses)
 
     return generated_responses
@@ -241,7 +246,7 @@ def get_dataframe_head_hiddens(
 ) -> list[tuple[torch.Tensor, torch.Tensor]]:
 
     head_hiddens = []
-    for i in tqdm(range(len(X)), disable=tqdm_disable):
+    for i in tqdm(range(len(X)), disable=tqdm_disable, desc="Head hiddens extracting"):
         prompt = X["prompt"].iloc[i]
         response = X["response"].iloc[i]
         cache_name = get_sample_cache_name(

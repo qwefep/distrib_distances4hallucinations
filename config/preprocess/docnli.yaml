@@ -1,0 +1,7 @@
+_target_: src.preprocess.DocNLI
+model_name: ${model_name}
+source_dir: data/raw/DocNLI
+n_unique_premise_train: 2000
+n_unique_premise_val: 2000
+n_unique_premise_test: 2000
+seed: 42

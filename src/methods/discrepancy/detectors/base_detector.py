@@ -21,9 +21,11 @@ from ...extract_states import (
 from ..common.discrepancy_estimate_methods.discrepancy_estimate_abc import DiscrepancyEstimator
 from transformers import AutoConfig
 from tqdm import tqdm
-from ..fit_kernel.modules import encoder_registry
+from ..fit_kernel.modules import module_registry
 from ..fit_kernel.modules.module_abc import BaseEncoder
 from comet_ml import Experiment
+from omegaconf import ListConfig
+from copy import deepcopy
 
 @dataclass
 class HeadPairs:
@@ -64,7 +66,9 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
         Default is 42.
     sites_selection_val_size: float, Optional
         Validation data size in sites selection algorithm. Default is 0.3
-
+    sites_selection_mode: Literal["train-val", "val"]
+        If "val", then sites are selected only on the validation dataset. If "train-val", then also using the train dataset.
+        Default is "val".
     model_name : Literal["Llama-2-7b-chat-hf", "Mistral-7B-Instruct-v0.1"]
         Name of the model to use (default is "Llama-2-7b-chat-hf").
     analysis_sites : Literal["all"] | List[tuple[int, int]] | list[int]
@@ -90,8 +94,10 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
     encoder_path: Optional[str] = None
     sites_selection: Optional[bool] = False
     max_num_sites: Optional[int] = None
+    fixed_sites_size: bool = False
     sites_selection_seed: Optional[int] = 42
     sites_selection_val_size: Optional[float] = 0.3
+    sites_selection_mode: Literal["train-val", "val"] = "val"
     model_name: Literal["Llama-2-7b-chat-hf", "Mistral-7B-Instruct-v0.1"] = "Llama-2-7b-chat-hf"
     analysis_sites: Any = "all_heads"
     analysis_sites_batch_size: Optional[int] = None 
@@ -127,8 +133,11 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
             self.analysis_sites = list(product(range(self.n_layers), range(self.n_heads)))
         elif self.analysis_sites == "all_layers":
             self.analysis_sites = list(range(self.n_layers))
+
+        if isinstance(self.analysis_sites[0], ListConfig):
+            self.analysis_sites = list(map(list, self.analysis_sites))
         self.analysis_sites = sorted(self.analysis_sites)
-        self._passed_analysis_sites = self.analysis_sites # Just for correct reset
+        self._passed_analysis_sites = deepcopy(self.analysis_sites) # Just for correct reset
         if self.analysis_sites_batch_size is None:
             self.analysis_sites_batch_size = len(self.analysis_sites)
 
@@ -144,6 +153,8 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
             )
 
         self.fit_hyperparams_call_count = 0
+        self.fit_call_count = 0
+
 
     def load_encoder(self, encoder_path: str) -> BaseEncoder:
         """Load encoder from checkpoint."""
@@ -152,7 +163,7 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
             class_name = checkpoint.get("class_name")
             
             #Use global registry
-            encoder_class = encoder_registry.get_class(class_name)
+            encoder_class = module_registry.get_class(class_name)
             
             encoder = encoder_class.load_from_checkpoint(checkpoint, self.discrepancy_calculating_device)
             print(f"Loaded encoder: {class_name}")
@@ -180,17 +191,20 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
 
     def transform(
         self,
-        X: pd.DataFrame
+        X: pd.DataFrame,
+        do_caching_process: Optional[bool] = None
     ) -> list[TransformedSample]:
         """Get hidden states and required features for specified parameters in config."""
-        
+        if do_caching_process is None:
+            do_caching_process = self.do_caching_process
+
         if self.analysis_setting == "head":
             hiddens = get_dataframe_head_hiddens(
                 X=X,
                 analysis_sites=self.analysis_sites,
                 model=self.llm_model,
                 verbose=self.verbose_caching_process,
-                do_caching_process=self.do_caching_process,
+                do_caching_process=do_caching_process,
                 tqdm_disable=self.tqdm_disable
             )
         elif self.analysis_setting == "layer":
@@ -199,7 +213,7 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
                 analysis_sites=self.analysis_sites,
                 model=self.llm_model,
                 verbose=self.verbose_caching_process,
-                do_caching_process=self.do_caching_process,
+                do_caching_process=do_caching_process,
                 tqdm_disable=self.tqdm_disable
             )
 
@@ -217,24 +231,25 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
             prompt_hidden_states, response_hidden_states = hiddens[i]
             prompt = X.iloc[i]["prompt"]
             response = X.iloc[i]["response"]
-            transformed_sample = {
-                "prompt": prompt,
-                "response": response,
-                "prompt_hidden_states": prompt_hidden_states,
-                "response_hidden_states": response_hidden_states
-            }
-            if self.encoder_path is not None:
-                transformed_sample = self.encoder\
-                    .per_sample_inference(
-                        transformed_sample.to(self.discrepancy_calculating_device)
-                    )
+            transformed_sample = TransformedSample(
+                prompt_hidden_states=prompt_hidden_states,
+                response_hidden_states=response_hidden_states,
+                prompt=prompt,
+                response=response
+            )
+            # if self.encoder_path is not None:
+            #     transformed_sample = self.encoder\
+            #         .per_sample_inference(
+            #             transformed_sample.to(self.discrepancy_calculating_device)
+            #         )
             X_transformed.append(transformed_sample)
 
         return X_transformed
     
     def calculate_discrepancies(
         self,
-        X_transformed: list[TransformedSample]
+        X_transformed: list[TransformedSample],
+        tqdm_disable: Optional[bool] = None
     ) -> torch.Tensor:
         """Calculation of discrepancies based on hidden states.
 
@@ -252,15 +267,14 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
         Estimates of discrepancies based on input samples. Tensor with shape (len(X_transformed), H).
 
         """
+        if tqdm_disable is None:
+            tqdm_disable = self.tqdm_disable
 
         total_discrepancies = []
-        for sample in tqdm(X_transformed):
-            prompt_hidden_states = sample["prompt_hidden_states"].to(self.discrepancy_calculating_device)
-            response_hidden_states = sample["response_hidden_states"].to(self.discrepancy_calculating_device)
-
+        for sample in tqdm(X_transformed, disable=tqdm_disable, desc="Discrepancy calculating"):
+            sample = sample.to_device(self.discrepancy_calculating_device)
             discrepancies = self.discrepancy_estimate_method.get_discrepancies(
-                x=prompt_hidden_states,
-                y=response_hidden_states,
+                sample=sample,
                 batch_size=self.analysis_sites_batch_size
             )
             total_discrepancies.append(discrepancies)
@@ -268,27 +282,34 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
     
     def calculate_scores(
         self,
-        X_transformed: list[TransformedSample]
+        X_transformed: list[TransformedSample],
+        tqdm_disable: Optional[bool] = None
     ) -> torch.Tensor:
 
-        scores = self.calculate_discrepancies(X_transformed)
+        scores = self.calculate_discrepancies(X_transformed, tqdm_disable)
         return scores
 
     def fit(
         self,
-        X_rain: list[TransformedSample],
-        y_train: list[int],
-        *args,
-        experiment: Experiment = None
+        X_train: list[TransformedSample],
+        y_train: pd.Series,
+        X_val: list[TransformedSample],
+        y_val: pd.Series,
+        experiment: Experiment = None,
+        step: Optional[int] = None
     ) -> "DiscrepancyBasedDetector":
         """Fit the model with the given training data and labels.
 
         Parameters
         ----------
         X_train : list[TransformedSample]
-            Result of the transform method.
+            Input train data.
         y_train : list[int]
-            Target labels.
+            Target train labels.
+        X_val : list[TransformedSample]
+            Input validation data.
+        y_val : list[int]
+            Target val labels.
 
         Returns
         -------
@@ -296,7 +317,27 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
             Fitted DiscrepancyBasedDetector.
 
         """
-        return self
+        self.fit_call_count += 1
+        if self.sites_selection and self.sites_selection_mode == "train-val" and (not self.sites_selection_is_fitted):
+            logger.info("Sites selection.")
+            with torch.no_grad():
+                scores_train = self.calculate_scores(X_train)
+                scores_val = self.calculate_scores(X_val)
+            top_sites, top_site_idxs = self.get_top_n_sites_by_roc_auc({
+                "scores_train": scores_train,
+                "scores_val": scores_val,
+                "y_train": y_train,
+                "y_val": y_val
+            }, experiment=experiment, step=step)
+            self.analysis_sites = top_sites
+            self.idxs_selected_sites = top_site_idxs
+            self.sites_selection_is_fitted = True
+            logger.info(f"Final selected sites: {top_sites}. Putted into the self.analysis_sites atttribute.")
+            if experiment is not None:
+                experiment.log_parameter(f"selected sites ({step})", top_sites)
+            X_train = [sample.slice(top_site_idxs) for sample in X_train]
+            X_val = [sample.slice(top_site_idxs) for sample in X_val]
+        return X_train, X_val
 
     def predict_score(
         self, 
@@ -320,31 +361,11 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
 
         return pred
 
-    def sites_selection_split_data(
-        self,
-        scores: torch.Tensor,
-        y: list[int]
-    ) -> Dict:
-        """Split data for sites selection algorithm."""
-        
-        scores_train_top_sites, scores_val_top_sites, y_train_top_sites, y_val_top_sites = train_test_split(
-            scores,
-            y,
-            test_size=self.sites_selection_val_size,
-            random_state=self.sites_selection_seed
-        )
-        
-        data = {
-            "scores_train": scores_train_top_sites,
-            "scores_val": scores_val_top_sites,
-            "y_train": y_train_top_sites,
-            "y_val": y_val_top_sites
-        }
-        return data
-
     def get_top_n_sites_by_roc_auc(
         self,
-        data: Dict
+        data: Dict,
+        experiment: Experiment = None,
+        step: Optional[int] = None
     ):
         """Sites selection algorithm."""
 
@@ -370,7 +391,8 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
 
             logger.info(f"Sites: {[self.analysis_sites[idx] for idx in H[:n]]}")
             logger.info(f"ROC-AUC: {roc_auc_: .3f}")
-
+            if experiment is not None:
+                experiment.log_metric(f"Sites selection roc-auc idx_{step}", roc_auc_, step=n)
             if roc_auc_ > roc_auc_max:
                 roc_auc_max = roc_auc_
                 n_opt = n
@@ -410,39 +432,52 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
         self,
         X_val: pd.DataFrame,
         y_val: pd.DataFrame,
-        experiment: Experiment = None
+        experiment: Experiment = None,
+        step: Optional[int] = None
     ):
         """Select optimal sites subset given the probe dataset."""
         if not self.sites_selection:
             return self
+        if self.sites_selection_mode == "train-val":
+            return self
+        if self.sites_selection_is_fitted:
+            return self
         self.fit_hyperparams_call_count += 1
-        logger.info("Sites selection.")
+        logger.info("Sites selection val mode.")
 
         X_transformed = self.transform(X_val)
         with torch.no_grad():
             scores = self.calculate_scores(X_transformed)
-        top_sites, top_site_idxs = self.get_top_n_sites_probe_data(scores, y_val, experiment=experiment)
+        top_sites, top_site_idxs = self.get_top_n_sites_probe_data(
+            scores, y_val, experiment=experiment, step=step
+        )
         self.analysis_sites = top_sites
         self.idxs_selected_sites = top_site_idxs
         self.sites_selection_is_fitted = True
 
         logger.info(f"Final selected sites: {top_sites}. Putted into the self.analysis_sites atttribute.")
         if experiment is not None:
-            experiment.log_parameter(f"selected sites idx_{self.fit_hyperparams_call_count}", top_sites)
+            experiment.log_parameter(f"selected sites ({step})", top_sites)
 
+        logger.info("Sites selection success.")
     def reset(self):
-        pass
+        if self.sites_selection_mode == "train-val":
+            if self.sites_selection and self.sites_selection_is_fitted:
+                self.analysis_sites = self._passed_analysis_sites
+                self.sites_selection_is_fitted = False
 
     def reset_hyperparams(self):
-        if self.sites_selection and self.sites_selection_is_fitted:
-            self.analysis_sites = self._passed_analysis_sites
-            self.sites_selection_is_fitted = False
+        if self.sites_selection_mode == "val":
+            if self.sites_selection and self.sites_selection_is_fitted:
+                self.analysis_sites = self._passed_analysis_sites
+                self.sites_selection_is_fitted = False
 
     def get_top_n_sites_probe_data(
         self,
         scores,
         y,
-        experiment: Experiment = None
+        experiment: Experiment = None,
+        step: Optional[int] = None
     ):
         """Sites selection algorithm."""
         scores = scores.detach().cpu().numpy()
@@ -454,6 +489,18 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
         delta_score_grid = np.array(delta_score_grid)
         
         H = delta_score_grid.argsort()[::-1].copy()
+        if self.fixed_sites_size:
+            n_opt = self.max_num_sites
+            top_sites = [self.analysis_sites[idx] for idx in H[:n_opt]]
+            top_site_idxs =  H[:n_opt]
+
+            s = scores[:, H[:n_opt]].mean(axis=1)
+            roc_auc_ = roc_auc_score(y, s)
+            logger.info(f"self.fixed_sites_size {self.fixed_sites_size} mode.")
+            logger.info(f"Sites: {[self.analysis_sites[idx] for idx in top_site_idxs]}")
+            logger.info(f"ROC-AUC: {roc_auc_: .3f}")
+            return top_sites, top_site_idxs
+        
         n_opt = 1
         roc_auc_max = 0
         for n in range(1, self.max_num_sites + 1):
@@ -463,7 +510,7 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
             logger.info(f"Sites: {[self.analysis_sites[idx] for idx in H[:n]]}")
             logger.info(f"ROC-AUC: {roc_auc_: .3f}")
             if experiment is not None:
-                experiment.log_metric(f"Sites selection roc-auc idx_{self.fit_hyperparams_call_count}", roc_auc_, step=n)
+                experiment.log_metric(f"Sites selection roc-auc idx_{step}", roc_auc_, step=n)
             if roc_auc_ > roc_auc_max:
                 roc_auc_max = roc_auc_
                 n_opt = n
@@ -471,40 +518,3 @@ class DiscrepancyBasedDetector(HallucinationDetectionMethod):
         top_sites = [self.analysis_sites[idx] for idx in H[:n_opt]]
         top_site_idxs =  H[:n_opt]
         return top_sites, top_site_idxs
-        
-    # def fit(
-    #     self,
-    #     X_rain: list[TransformedSample],
-    #     y_train: list[int],
-    #     *args
-    # ) -> "DiscrepancyBasedDetector":
-    #     """Fit the model with the given training data and labels.
-
-    #     Parameters
-    #     ----------
-    #     X_train : list[TransformedSample]
-    #         Result of the transform method.
-    #     y_train : list[int]
-    #         Target labels.
-
-    #     Returns
-    #     -------
-    #     DiscrepancyBasedDetector
-    #         Fitted DiscrepancyBasedDetector.
-
-    #     """
-        
-    #     if self.sites_selection and not self.sites_selection_is_fitted:
-    #         logger.info("Sites selection.")
-    #         scores = self.calculate_scores(X_train)
-    #         top_sites_scores, top_sites, top_site_idxs = self.fit_sites_selection(scores, y)
-    #         self.selected_sites = top_sites
-    #         self.idxs_selected_sites = top_site_idxs
-    #         logger.info(f"Final: selected sites: {top_sites}. Putted into the self.selected_sites atttribute")
-    #         self.sites_selection_is_fitted = True
-    #         idxs_sites = self.selected_sites
-
-    #     if self.strategy == "unsupervised":
-    #         return self
-    #     else:
-    #         raise ValueError(f"Unsupported strategy: {self.strategy}")

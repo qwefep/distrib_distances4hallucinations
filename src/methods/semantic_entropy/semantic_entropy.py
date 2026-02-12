@@ -105,24 +105,7 @@ class SemanticEntropy(HallucinationDetectionMethod):
     temperature: float = 1.0
     max_new_tokens: int = 512
 
-    def fit(self, X: pd.DataFrame, y: pd.Series):
-        """
-        Trains the linear probe model on the provided dataset.
-
-        Parameters:
-        -----------
-        X : pd.DataFrame
-            DataFrame containing the training data. Must include a column 'is_hal' for target labels.
-
-        Returns:
-        --------
-        self : LinearProbe
-            Returns the instance of the class with the trained model.
-        """
-        return self
-
     def transform(self, X):
-        """ """
 
         llm = LLMBase(
             self.model_name,
@@ -169,12 +152,5 @@ class SemanticEntropy(HallucinationDetectionMethod):
 
         return semantic_entropy["semantic_entropy"]
 
-    def fit(self, X: pd.DataFrame, y: pd.Series) -> "SemanticEntropy":
-        """
-        Placeholder method for fitting the model.
-        """
-        return self
-
     def predict_score(self, X) -> List[float]:
-        """ """
         return X

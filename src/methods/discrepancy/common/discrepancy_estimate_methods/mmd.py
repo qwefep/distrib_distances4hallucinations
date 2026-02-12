@@ -1,6 +1,6 @@
 import torch
 import torch.nn as nn
-
+from ..utils import TransformedSample
 from .discrepancy_estimate_abc import DiscrepancyEstimator
 from typing import Literal, Iterable, Optional
 from collections import defaultdict
@@ -15,20 +15,13 @@ class MMD(DiscrepancyEstimator, nn.Module):
 
     @staticmethod
     def get_kernel_matrix(
-        X,
-        Y,
+        sample: TransformedSample,
         kernel,
-        unbiased
+        unbiased: bool
     ): # X.shape == (B, T_X, E), Y.shape == (B, T_Y, E)
         """Calculating pairwise kernel matrix."""
-        _, T_X, _ = X.shape
-        _, T_Y, _ = Y.shape
-
-        X = X.float()
-        Y = Y.float()
-        X_Y = torch.concatenate([X, Y], dim=1)
-        K = kernel(X_Y)
-
+        K = kernel(sample)
+        T_X, T_Y = sample.prompt_len, sample.response_len
         if unbiased:
             mask = torch.eye(T_X + T_Y, device=K.device).unsqueeze(0)
             return K * (1 - mask)
@@ -48,77 +41,47 @@ class MMD(DiscrepancyEstimator, nn.Module):
         YY = K[:, T_X:, T_X:].mean(axis=(-1, -2))
         return XX - 2 * XY + YY
 
-    def forward(self, X, Y): # X.shape == (B, T_X, E), Y.shape == (B, T_Y, E)
-        _, T_X, _ = X.shape
-        _, T_Y, _ = Y.shape
+    def raw_mmd_vectorized(self, sample: TransformedSample): # X.shape == (B, T_X, E), Y.shape == (B, T_Y, E)
+        T_X, T_Y = sample.prompt_len, sample.response_len
 
-        K = self.get_kernel_matrix(X, Y, kernel=self.kernel, unbiased=self.unbiased)
+        K = self.get_kernel_matrix(sample, kernel=self.kernel, unbiased=self.unbiased)
         return self._mmd_from_kernel(K, T_X, T_Y, unbiased=self.unbiased)
 
-    def get_discrepancies(
+    def forward(self, sample: TransformedSample):
+        return self.raw_mmd(sample)
+
+    def raw_mmd(
         self,
-        x: torch.Tensor, y: torch.Tensor,
+        sample: TransformedSample,
         batch_size: int = None
-    ) -> torch.Tensor:
-        B = len(x)
-        if batch_size is None:
-            batch_size = B
-            
+    ) -> torch.Tensor:            
         discrepancies_arr = []
-        for i in range(0, B, batch_size):
-            x_batch = x[i: i + batch_size]
-            y_batch = y[i: i + batch_size]
-            discrepancies = self.forward(x_batch, y_batch) #(batch_size, )
+        for sample_slice in sample.sliced_batches(batch_size=batch_size):
+            discrepancies = self.raw_mmd_vectorized(sample_slice) #(batch_size, )
             discrepancies_arr.append(discrepancies)
             
         discrepancies_arr = torch.hstack(discrepancies_arr) #(B, )
         return discrepancies_arr
 
-    def witness_function_values(self, X: torch.Tensor, Y: torch.Tensor):
+    def get_discrepancies(
+        self,
+        sample: TransformedSample,
+        batch_size: int = None
+    ) -> torch.Tensor:
+        return -self.raw_mmd(sample, batch_size=batch_size)
+
+    def witness_function_values(self, sample: TransformedSample):
         """
         Calculate witness function f(t) = E_{x~X}(k(x, t)) - E_{y~Y}(k(y, t)) for all t from X U Y.
         Returns the torch.Tensor of shape (B, T_X + T_Y).
 
         """
-        _, T_X, _ = X.shape
-        _, T_Y, _ = Y.shape
+        T_X, T_Y = sample.prompt_len, sample.response_len
 
-        K = self.get_kernel_matrix(X, Y, kernel=self.kernel, unbiased=False) #(B, T, T)
+        K = self.get_kernel_matrix(sample, kernel=self.kernel, unbiased=False) #(B, T, T)
         normalized_constant = torch.sqrt(self._mmd_from_kernel(K, T_X, T_Y, unbiased=False)) #(B,)
         values = K[:, :T_X].mean(axis=1) - K[:, T_X:].mean(axis=1)
         return values / normalized_constant.unsqueeze(1) #(B, T_X + T_Y)
-    
-        
-    def scaled_witness_function_values(self, X: torch.Tensor, Y: torch.Tensor):
-        _, T_X, _ = X.shape
-        _, T_Y, _ = Y.shape
-
-        K = self.get_kernel_matrix(X, Y, kernel=self.kernel, unbiased=False) #(B, T, T)
-        values = K[:, :T_X].mean(axis=1) - K[:, T_X:].mean(axis=1)
-        
-        return values / (values[:, :T_X].mean(axis=1) - values[:, T_X:].mean(axis=1)) #(B, T_X + T_Y)
-        
-    def witness_function(self, t: torch.Tensor, X: torch.Tensor, Y: torch.Tensor) -> torch.Tensor:
-        """
-        Calculate witness function f(t) = E_{x~X}(k(x, t)) - E_{y~Y}(k(y, t)).
-        Returns the torch.Tensor of shape (B, ).
-
-        """
-        #X.shape = (B, T_X, E)
-        #Y.shape = (B, T_Y, E)
-        #t.shape = (B, E)
-        _, T_X, _ = X.shape
-        _, T_Y, _ = Y.shape
-        T = T_X + T_Y
-        K = self.get_kernel_matrix(
-            X,
-            torch.cat([Y, t.unsqueeze(1)], dim=1),
-            kernel=self.kernel,
-            unbiased=False
-            ) #(B, T + 1, T + 1)
-        normalized_constant = torch.sqrt(self._mmd_from_kernel(K[:, :T, :T], T_X, T_Y, unbiased=False)) #(B,)
-        value = K[:, :T_X, T].mean(axis=1) - K[:, T_X:, T].mean(axis=1)
-        return value / normalized_constant #(B,)
    
 class BootstrappedMMD(MMD):
     def __init__(
@@ -128,7 +91,7 @@ class BootstrappedMMD(MMD):
         bootstrap_seed: Optional[int] = None,
         n_bootstrap_samples: int = 100,
         bootstrap_batch_size: Optional[int] = None,
-        discrepancy_type: Literal["reversed p-values", "p-values", "z_score"] = "reversed p-values",
+        discrepancy_type: Literal["reversed p-values", "p-values", "z_score", "reversed raw", "raw"] = "reversed p-values",
         bootstrap_type: Literal["label_shuffling", "wild"] = "wild",
         weight_type: Literal["iid", "ar"] = "ar",
         iid_dist: Literal["rademacher", "normal"] = "rademacher",
@@ -206,14 +169,14 @@ class BootstrappedMMD(MMD):
     @torch.no_grad()
     def permutation_bootstrap_vectorized(
         self,
-        X: torch.Tensor,
-        Y: torch.Tensor,
+        sample: TransformedSample,
         n_bootstrap_samples: int = 100,
         bootstrap_batch_size: Optional[int] = None,
         return_observed_stats: bool = False,
         return_z_score: bool = False,
         return_null: bool = False,
-        replace=False
+        replace=False,
+        **kwargs
     ):
         """
         Build a null for MMD via label shuffling bootstrap.
@@ -243,10 +206,10 @@ class BootstrappedMMD(MMD):
             null: torch.Tensor
                 Tensor of shape (B, n_bootstrap_samples) null distribution. Returned only if return_null=True.
         """
-        device = X.device
-        B, T_X, _ = X.shape
-        _, T_Y, _ = Y.shape
+        T_X, T_Y = sample.prompt_len, sample.response_len
+        B = sample.n_sites
         T = T_X + T_Y
+        device = sample.device
 
         if bootstrap_batch_size is None:
             bootstrap_batch_size = n_bootstrap_samples
@@ -260,7 +223,7 @@ class BootstrappedMMD(MMD):
             null_all = torch.empty((B, n_bootstrap_samples), device=device, dtype=torch.float32)
 
         #pre compute pairwise kernel matrix
-        K = self.get_kernel_matrix(X, Y, kernel=self.kernel, unbiased=self.unbiased) #(B, T, T)
+        K = self.get_kernel_matrix(sample=sample, kernel=self.kernel, unbiased=self.unbiased) #(B, T, T)
         # observed statistics
         obs = self._mmd_from_kernel(K, T_X, T_Y, unbiased=self.unbiased)  # (B,)
 
@@ -306,7 +269,7 @@ class BootstrappedMMD(MMD):
             res["observed_stats"] = obs #(B,)
         if return_z_score:
             std = null_all.std(axis=-1)
-            z_score = obs / std
+            z_score = obs / (std + 1e-6)
             res["z_score"] = z_score
         if return_null:
             res["null"] = null_all #(B, n_bootstrap_samples)
@@ -314,8 +277,7 @@ class BootstrappedMMD(MMD):
 
     def permutation_bootstrap(
         self,
-        X: torch.Tensor,
-        Y: torch.Tensor,
+        sample: TransformedSample,
         batch_size: Optional[int] = None,
         n_bootstrap_samples: int = 100,
         bootstrap_batch_size: Optional[int] = None,
@@ -323,19 +285,12 @@ class BootstrappedMMD(MMD):
         return_observed_stats: bool = False,
         return_null: bool = False
     ):
-        B = len(X)
-        if batch_size is None:
-            batch_size = B
-        
         batch_results = defaultdict(list)
         result = {}
 
-        for i in range(0, B, batch_size):
-            X_batch = X[i: i + batch_size]
-            Y_batch = Y[i: i + batch_size]
+        for sample_slice in sample.sliced_batches(batch_size=batch_size):
             batch_result = self.permutation_bootstrap_vectorized(
-                X=X_batch,
-                Y=Y_batch,
+                sample=sample_slice,
                 n_bootstrap_samples=n_bootstrap_samples,
                 bootstrap_batch_size=bootstrap_batch_size,
                 return_observed_stats=return_observed_stats,
@@ -409,8 +364,7 @@ class BootstrappedMMD(MMD):
     @torch.no_grad()
     def wild_bootstrap_vectorized(
         self,
-        X: torch.Tensor,
-        Y: torch.Tensor,
+        sample: TransformedSample,
         n_bootstrap_samples: int = 100,
         bootstrap_batch_size: Optional[int] = None,
         weight_type: Literal["iid", "ar"] = "iid",
@@ -419,11 +373,14 @@ class BootstrappedMMD(MMD):
         ar_effective_length: Optional[float] = 10.0,
         return_z_score: bool = False,
         return_observed_stats: bool = False,
-        return_null: bool = False
+        return_null: bool = False,
+        **kwargs
     ):
-        device = X.device
-        B, T_X, _ = X.shape
-        _, T_Y, _ = Y.shape
+        T_X, T_Y = sample.prompt_len, sample.response_len
+        B = sample.n_sites
+        T = T_X + T_Y
+        device = sample.device
+
         if bootstrap_batch_size is None:
             bootstrap_batch_size = n_bootstrap_samples
 
@@ -435,7 +392,7 @@ class BootstrappedMMD(MMD):
             null_all = torch.empty((B, n_bootstrap_samples), device=device, dtype=torch.float32)
 
         # observed statistics
-        K_full = self.get_kernel_matrix(X, Y, kernel=self.kernel, unbiased=self.unbiased) #(B, T, T)
+        K_full = self.get_kernel_matrix(sample=sample, kernel=self.kernel, unbiased=self.unbiased) #(B, T, T)
         obs = self._mmd_from_kernel(K_full, T_X, T_Y, unbiased=self.unbiased) #(B,)
 
         Kxx = K_full[:, :T_X, :T_X].contiguous()
@@ -489,7 +446,7 @@ class BootstrappedMMD(MMD):
             res["observed_stats"] = obs
         if return_z_score:
             std = null_all.std(axis=-1)
-            z_score = obs / std
+            z_score = obs / (std + 1e-6)
             res["z_score"] = z_score
         if return_null:
             res["null"] = null_all
@@ -497,8 +454,7 @@ class BootstrappedMMD(MMD):
 
     def wild_bootstrap(
         self,
-        X: torch.Tensor,
-        Y: torch.Tensor,
+        sample: TransformedSample,
         batch_size: Optional[int] = None,
         n_bootstrap_samples: int = 100,
         bootstrap_batch_size: Optional[int] = None,
@@ -510,19 +466,13 @@ class BootstrappedMMD(MMD):
         return_observed_stats: bool = False,
         return_null: bool = False
     ):
-        B = len(X)
-        if batch_size is None:
-            batch_size = B
         
         batch_results = defaultdict(list)
         result = {}
 
-        for i in range(0, B, batch_size):
-            X_batch = X[i: i + batch_size]
-            Y_batch = Y[i: i + batch_size]
+        for sample_slice in sample.sliced_batches(batch_size=batch_size):
             batch_result = self.wild_bootstrap_vectorized(
-                X=X_batch,
-                Y=Y_batch,
+                sample=sample_slice,
                 n_bootstrap_samples=n_bootstrap_samples,
                 bootstrap_batch_size=bootstrap_batch_size,
                 weight_type=weight_type,
@@ -538,6 +488,55 @@ class BootstrappedMMD(MMD):
         for name, arr in batch_results.items():
             result[name] = torch.cat(arr, dim=0)
         return result
+
+    def get_discrepancies(
+        self,
+        sample: TransformedSample,
+        batch_size: int = None
+    ) -> torch.Tensor:
+        if self.discrepancy_type == "raw":
+            return self.raw_mmd(sample, batch_size=batch_size)
+        if self.discrepancy_type == "reversed raw":
+            return 1 - self.raw_mmd(sample, batch_size=batch_size)
+        if self.discrepancy_type == "z_asym":
+            return self.asymptotic_normalized_mmd(sample, batch_size=batch_size)
+
+        return_z_score = False
+        if self.discrepancy_type == "z_score":
+            return_z_score = True
+
+        if self.bootstrap_type == "label_shuffling":
+            bootstrap_out = self.permutation_bootstrap(
+                sample=sample,
+                batch_size=batch_size,
+                n_bootstrap_samples=self.n_bootstrap_samples,
+                bootstrap_batch_size=self.bootstrap_batch_size,
+                return_observed_stats=False,
+                return_z_score=return_z_score,
+                return_null=False
+            )
+        elif self.bootstrap_type == "wild":
+            bootstrap_out = self.wild_bootstrap(
+                sample=sample,
+                batch_size=batch_size,
+                n_bootstrap_samples=self.n_bootstrap_samples,
+                bootstrap_batch_size=self.bootstrap_batch_size,
+                weight_type=self.weight_type,
+                iid_dist=self.iid_dist,
+                ar_rho=self.ar_rho,
+                ar_effective_length=self.ar_effective_length,
+                return_z_score=return_z_score,
+                return_observed_stats=False,
+                return_null=False
+            )
+
+        if self.discrepancy_type == "z_score":
+            discrepancies = bootstrap_out["z_score"]
+        elif self.discrepancy_type == "reversed p-values":
+            discrepancies = 1 - bootstrap_out["p_values"]
+        elif self.discrepancy_type == "p-values":
+            discrepancies = bootstrap_out["p_values"]
+        return discrepancies
 
     def asym_mmd_std_under_alt(
         self,
@@ -571,58 +570,25 @@ class BootstrappedMMD(MMD):
         var_10 = torch.var(eta_x, dim=1) #with Bessel correction
         var_01 = torch.var(eta_y, dim=1) #with Bessel correction
         
-        std = 2 * torch.sqrt(var_10 / T_X + var_01 / T_Y) + 1e-6
+        std = 2 * torch.sqrt(var_10 / T_X + var_01 / T_Y) + 1e-7
         return std
     
-    def asymptotic_normalized_mmd(self, X, Y):
-        T_X = X.shape[1]
-        T_Y = Y.shape[1]
-        K = self.get_kernel_matrix(X, Y, kernel=self.kernel, unbiased=True)
+    def asymptotic_normalized_mmd_vectorized(self, sample: TransformedSample):
+        T_X, T_Y = sample.prompt_len, sample.response_len
+        K = self.get_kernel_matrix(sample, kernel=self.kernel, unbiased=True)
         mmd_unbiased = self._mmd_from_kernel(K=K, T_X=T_X, T_Y=T_Y, unbiased=True)
         std = self.asym_mmd_std_under_alt(K=K, T_X=T_X)
         return mmd_unbiased / std
 
-    def get_discrepancies(
+    def asymptotic_normalized_mmd(
         self,
-        x: torch.Tensor,
-        y: torch.Tensor,
-        batch_size: int = None
-    ) -> torch.Tensor:
-        return_z_score = False
-        if self.discrepancy_type == "z_score":
-            return_z_score = True
-
-        if self.bootstrap_type == "label_shuffling":
-            bootstrap_out = self.permutation_bootstrap(
-                X=x,
-                Y=y,
-                batch_size=batch_size,
-                n_bootstrap_samples=self.n_bootstrap_samples,
-                bootstrap_batch_size=self.bootstrap_batch_size,
-                return_observed_stats=False,
-                return_z_score=return_z_score,
-                return_null=False
-            )
-        elif self.bootstrap_type == "wild":
-            bootstrap_out = self.wild_bootstrap(
-                X=x,
-                Y=y,
-                batch_size=batch_size,
-                n_bootstrap_samples=self.n_bootstrap_samples,
-                bootstrap_batch_size=self.bootstrap_batch_size,
-                weight_type=self.weight_type,
-                iid_dist=self.iid_dist,
-                ar_rho=self.ar_rho,
-                ar_effective_length=self.ar_effective_length,
-                return_z_score=return_z_score,
-                return_observed_stats=False,
-                return_null=False
-            )
-
-        if self.discrepancy_type == "z_score":
-            discrepancies = bootstrap_out["z_score"]
-        elif self.discrepancy_type == "reversed p-values":
-            discrepancies = 1 - bootstrap_out["p_values"]
-        elif self.discrepancy_type == "p-values":
-            discrepancies = bootstrap_out["p_values"]
-        return discrepancies
+        sample: TransformedSample,
+        batch_size: Optional[int] = None
+    ):
+        discrepancies_arr = []
+        for sample_slice in sample.sliced_batches(batch_size=batch_size):
+            discrepancies = self.asymptotic_normalized_mmd_vectorized(sample_slice) #(batch_size, )
+            discrepancies_arr.append(discrepancies)
+            
+        discrepancies_arr = torch.hstack(discrepancies_arr) #(B, )
+        return discrepancies_arr

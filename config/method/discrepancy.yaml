@@ -3,6 +3,8 @@ discrepancy_estimate_method: ${discrepancy_estimate_method}
 strategy: "unsupervised"
 sites_selection: true
 max_num_sites: 6
+fixed_sites_size: false
+sites_selection_mode: "val" # "val" # "train-val" 
 model_name: ${model_name}
 analysis_sites: "all_heads"
 analysis_sites_batch_size: 32
@@ -11,5 +13,5 @@ llm_inference_device: ${llm_inference_device}
 discrepancy_calculating_device: ${discrepancy_calculating_device}
 save_hidden_device: false
 verbose_caching_process: false
-do_caching_process: False
+do_caching_process: false
 tqdm_disable: false

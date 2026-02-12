@@ -1,5 +1,5 @@
 _target_: src.preprocess.CoQA
 model_name: ${model_name}
 source_file: data/raw/CoQA/coqa_${model_name}.csv
-val_size: 150
+val_size: 100
 random_state: 42

@@ -15,7 +15,9 @@ class HotpotQA(HallucinationDetectionDataset):
 
     model_name: tp.Literal[
         "Mistral-7B-Instruct-v0.1",
+        "Llama-2-7b-chat-hf",
         "Llama-2-13b-chat-hf",
+        "Meta-Llama-3-8B-Instruct",
     ]
     source_dir: str = "data/raw/HotpotQA"
     val_size: int | float = 100

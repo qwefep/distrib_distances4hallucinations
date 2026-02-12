@@ -66,10 +66,16 @@ class TokenwiseEntropy(HallucinationDetectionMethod):
     """
 
     aggregation: tp.Literal["max", "min", "mean"]
-    model_name: ModelName
+    model_name: str
     dtype: Literal["float32", "float16", "bfloat16"] = "float16",
     device: str = "cuda",
     cache_dir: str = "cache/token_distribution",
+    do_caching: bool = False
+
+    def __post_init__(self):
+        self.llm_model = LLMBase(
+            self.model_name, self.dtype, self.device
+        )
 
     def transform(self, X: pd.DataFrame) -> tp.Sequence[T]:
         """
@@ -86,13 +92,15 @@ class TokenwiseEntropy(HallucinationDetectionMethod):
             List of entropy values for each entry.
         """
 
-        llm_model = LLMBase(
-            self.model_name, self.dtype, self.device
-        )
-
         data_hash = get_dataframe_hash(X)
         distributions_cache_name = f"{self.model_name}_{data_hash}" + "_token_distributions.joblib"
-        token_distributions = get_token_distributions(X, llm_model, cache_name=distributions_cache_name, cache_dir=self.cache_dir)
+        token_distributions = get_token_distributions(
+            X,
+            self.llm_model,
+            cache_name=distributions_cache_name,
+            cache_dir=self.cache_dir,
+            do_caching_process=self.do_caching
+        )
 
         entropies_list = []
 
@@ -100,11 +108,6 @@ class TokenwiseEntropy(HallucinationDetectionMethod):
             entropies_list.append(compute_entropy_from_logits(token_distribution))
 
         return entropies_list
-
-    def fit(self,
-            X_train: list[T],
-            y_train: pd.Series,):
-        return self
 
     def predict_score(self, X: list[T]) -> np.ndarray[float]:
         """

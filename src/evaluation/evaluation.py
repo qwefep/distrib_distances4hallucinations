@@ -57,6 +57,7 @@ def evaluate(
     idxs = np.arange(len(X))
 
     for random_state in range(seed, seed + k):
+        logger.info(f"Seed {random_state}. Processing")
         train_val_idxs, test_idxs = train_test_split(
             idxs, test_size=test_size, random_state=random_state
         )
@@ -78,15 +79,17 @@ def evaluate(
 
         train_idxs, val_idxs = train_val_idxs[:-val_numel], train_val_idxs[-val_numel:]
 
+        if not pretrained:
+            model.reset()
+            
         if tune_hyperparameters:
+            logger.info("Fit hypers")
             model.reset_hyperparams()
             X_val, y_val = X.iloc[val_idxs], y.iloc[val_idxs]
-            model.fit_hyperparameters(X_val, y_val, experiment=experiment)
-
-        X_transformed = model.transform(X.copy())
-        X_train = [X_transformed[i] for i in train_idxs]
-        X_val = [X_transformed[i] for i in val_idxs]
-        X_test = [X_transformed[i] for i in test_idxs]
+            model.fit_hyperparameters(X_val, y_val, experiment=experiment, step=random_state)
+        logger.info("Transform train and val")
+        X_train = model.transform(X.iloc[train_idxs].copy())
+        X_val = model.transform(X.iloc[val_idxs].copy())
 
         y_train, y_val, y_test = (
             y.iloc[train_idxs].values.tolist(),
@@ -96,9 +99,14 @@ def evaluate(
 
         if not pretrained:
             model.reset()
-            model.fit(X_train, y_train, X_val, y_val)
+            logger.info("Fit")
+            X_train, X_val = model.fit(
+                X_train, y_train, X_val, y_val, experiment=experiment, step=random_state
+            )
             model.fit_threshold(X_val, y_val)
-
+        logger.info("Transform test")
+        X_test = model.transform(X.iloc[test_idxs].copy())
+        
         # Store current model for potential best model selection
         current_model = model.clone() if hasattr(model, 'clone') else model
         
@@ -133,7 +141,7 @@ def evaluate(
             # Store test ROC AUC for best model selection
             if dataset == "test":
                 test_roc_auc = roc_auc
-
+                logger.info(f"Seed {random_state}. Test ROC-AUC: {test_roc_auc}")
         # Update best model if current test performance is better
         if test_roc_auc is not None and test_roc_auc > best_score:
             best_score = test_roc_auc

@@ -1,5 +1,5 @@
 defaults:
-  - method: mmd_detector_bootstrapped
+  - method: semantic_density_v2
   - preprocess: ragtruth_qa
   - transfer: ragtruth_qa
   - evaluation: default
@@ -8,3 +8,4 @@ defaults:
 device: "cuda:6"
 model_name:  Llama-2-7b-chat-hf # Mistral-7B-Instruct-v0.1 # Llama-2-7b-chat-hf # Llama-3.1-8B-Instruct # Meta-Llama-3-8B-Instruct
 transfer_names: ["ragtruth_qa", "ragtruth_qa"]
+project_name: "llm-factuality-v2"

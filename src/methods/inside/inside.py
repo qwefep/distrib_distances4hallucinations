@@ -29,7 +29,7 @@ class INSIDE(HallucinationDetectionMethod):
         "Llama-2-7b-chat-hf"
     )
     dtype: Literal["float32", "float16", "bfloat16"] = "float16"
-    device: str = "cuda"
+    device: str = "cpu"
     cache_dir: str = "cache/hiddens"
     generated_responses_dir: str = "cache/generated_responses"
 
@@ -96,7 +96,7 @@ class INSIDE(HallucinationDetectionMethod):
             self.layer,
             llm,
             cache_name=hiddens_cache_name,
-            cache_dir=self.cache_dir,
+            cache_dir=self.cache_dir
         )
 
         del llm
@@ -106,40 +106,14 @@ class INSIDE(HallucinationDetectionMethod):
 
         return hiddens_reshaped
 
-    def fit(self, X: pd.DataFrame, y: pd.Series) -> "INSIDE":
-        """
-        Placeholder method for fitting the model.
-
-        Parameters:
-        ----------
-        X : pd.DataFrame
-            Feature data for fitting.
-        y : pd.Series
-            Target labels for fitting.
-
-        Returns:
-        -------
-        self : INSIDE
-            The fitted INSIDE instance.
-        """
-        return self
-
     def predict_score(self, X: List[float]) -> np.ndarray[float]:
-        hiddens_all = torch.stack(X, dim=0).float()
-        covariance_matrices = self.get_cov(hiddens_all)
-        device = hiddens_all.device
-
-        num_queries = covariance_matrices.shape[0]
-        num_answers = covariance_matrices.shape[1]
-
-        eye_tensors = torch.stack([torch.eye(num_answers) for _ in range(num_queries)])
-        eig = torch.linalg.eigvals(
-            covariance_matrices.to(device)
-            + self.regularization_alpha * eye_tensors.to(device)
-        ).real
-
-        eig_score = torch.log(eig).mean(dim=1)
-        return eig_score.numpy()
+        hiddens_all = X.float()
+        
+        _, singular_values, _ = torch.linalg.svd(hiddens_all, full_matrices=False)
+        singular_values = torch.clamp(singular_values, min=self.regularization_alpha)
+        eigenscore = torch.log(singular_values ** 2).mean(dim=1)
+        
+        return eigenscore.numpy()
 
     def get_cov(self, X: torch.Tensor) -> torch.Tensor:
         """

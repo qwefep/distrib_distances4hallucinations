@@ -9,5 +9,7 @@ defaults:
 
 llm_inference_device: "cuda:0"
 discrepancy_calculating_device: "cuda:0"
-model_name:  Llama-2-7b-chat-hf # Mistral-7B-Instruct-v0.1 # Llama-2-7b-chat-hf # Llama-3.1-8B-Instruct # Meta-Llama-3-8B-Instruct
-transfer_names: ["ragtruth_qa", "ragtruth_summ", "ragtruth_data2txt", "squad", "coqa"]
+model_name:  Llama-2-7b-chat-hf # Mistral-7B-Instruct-v0.1 # Llama-2-7b-chat-hf # Llama-3.1-8B-Instruct # Qwen2.5-7B-Instruct
+transfer_names: ["ragtruth_qa", "ragtruth_summ", "ragtruth_data2txt", "squad", "coqa", "xsum"]
+fit_mode: "cross-val"  # "cross-val" # "simple"
+project_name: "llm-factuality-v2" # "llm-factuality-v2" # "llm-factuality-kernel-training-v2" 

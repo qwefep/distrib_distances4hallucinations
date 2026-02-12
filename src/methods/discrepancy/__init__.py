@@ -1,1 +1,1 @@
-from .detectors import DiscrepancyBasedDetector, DetectorWithTrainableKernel
+from .detectors import DiscrepancyBasedDetector

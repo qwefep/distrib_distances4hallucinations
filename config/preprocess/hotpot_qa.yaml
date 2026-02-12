@@ -1,5 +1,5 @@
 _target_: src.preprocess.HotpotQA
 model_name: ${model_name}
 source_dir: data/raw/HotpotQA/
-val_size: 150
+val_size: 100
 random_state: 42

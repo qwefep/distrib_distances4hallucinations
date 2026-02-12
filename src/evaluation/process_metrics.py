@@ -14,25 +14,25 @@ def interpolate_precision_recall(curves, mean_recall):
     return np.mean(interpolated_precisions, axis=0)
 
 
-def log_metrics(df, experiment, dataset):
+def log_metrics(df, experiment, dataset, prefix=""):
     """Log dataset-specific metrics."""
     df_dataset = df[df["dataset"] == dataset]
     records = df_dataset.drop(columns="dataset").to_dict("records")
     for record in records:
         metrics_to_log = {
-            f"{dataset}_{k}": v for k, v in record.items() if k != "seed"
+            f"{prefix}_{dataset}_{k}": v for k, v in record.items() if k != "seed"
         }
         experiment.log_metrics(metrics_to_log, step=record["seed"])
 
 
-def log_pr_curves(df, experiment, dataset):
+def log_pr_curves(df, experiment, dataset, prefix=""):
     """Log and collect precision-recall curves."""
     df_dataset = df[df["dataset"] == dataset]
 
     dataset_curves = []
     for _, row in df_dataset.iterrows():
         experiment.log_curve(
-            f"{dataset}_precision_recall_curve",
+            f"{prefix}_{dataset}_precision_recall_curve",
             x=row["recall"],
             y=row["precision"],
             step=row["seed"],
@@ -41,8 +41,8 @@ def log_pr_curves(df, experiment, dataset):
     return dataset_curves
 
 
-def process_metrics(metrics: list[dict[str, str | float]], experiment: Experiment):
-    experiment.log_asset_data(metrics, name="metrics.json")
+def process_metrics(metrics: list[dict[str, str | float]], experiment: Experiment, prefix=""):
+    experiment.log_asset_data(metrics, name=f"{prefix}_metrics.json")
 
     df = pd.DataFrame(metrics)
 
@@ -58,8 +58,8 @@ def process_metrics(metrics: list[dict[str, str | float]], experiment: Experimen
             axis=1,
         ).loc[["test"], :]
 
-        experiment.log_table("Aggregated Metrics Table (Raw).csv", agg_df)
-        experiment.log_table("Aggregated Metrics Table.csv", formatted_df)
+        experiment.log_table(f"{prefix} Aggregated Metrics Table (Raw).csv", agg_df)
+        experiment.log_table(f"{prefix} Aggregated Metrics Table.csv", formatted_df)
 
         return tabulate(
             formatted_df, headers="keys", tablefmt="pipe", showindex=True
@@ -69,13 +69,13 @@ def process_metrics(metrics: list[dict[str, str | float]], experiment: Experimen
     mean_recall = np.linspace(0, 1, 100)
 
     for dataset in df["dataset"].unique():
-        log_metrics(df.drop(columns=["precision", "recall"]), experiment, dataset)
+        log_metrics(df.drop(columns=["precision", "recall"]), experiment, dataset, prefix)
 
         # Log PR curves and compute the mean PR curve
-        dataset_curves = log_pr_curves(df, experiment, dataset)
+        dataset_curves = log_pr_curves(df, experiment, dataset, prefix)
         mean_precision = interpolate_precision_recall(dataset_curves, mean_recall)
         experiment.log_curve(
-            f"mean_{dataset}_precision_recall_curve", x=mean_recall, y=mean_precision
+            f"{prefix}_mean_{dataset}_precision_recall_curve", x=mean_recall, y=mean_precision
         )
 
     # Aggregation and formatting of the metrics
@@ -88,8 +88,8 @@ def process_metrics(metrics: list[dict[str, str | float]], experiment: Experimen
         axis=1,
     ).loc[["train", "val", "test"], :]
 
-    experiment.log_table("Aggregated Metrics Table (Raw).csv", agg_df)
-    experiment.log_table("Aggregated Metrics Table.csv", formatted_df)
+    experiment.log_table(f"{prefix} Aggregated Metrics Table (Raw).csv", agg_df)
+    experiment.log_table(f"{prefix} Aggregated Metrics Table.csv", formatted_df)
 
     return tabulate(
         formatted_df, headers="keys", tablefmt="pipe", showindex=True

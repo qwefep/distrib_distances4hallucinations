@@ -1,0 +1,6 @@
+_target_: src.methods.PTrueHallucinationDetector
+model_name: ${model_name}
+dtype: float16
+device: ${device}
+include_answer_options: true
+system_prefix: ""

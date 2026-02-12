@@ -1,4 +1,4 @@
 _target_: src.preprocess.SQuAD
 source_dir: data/raw/SQuAD
-val_size: 150
+val_size: 100
 random_state: 42

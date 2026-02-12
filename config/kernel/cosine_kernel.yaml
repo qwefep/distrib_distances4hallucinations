@@ -1,0 +1,5 @@
+_target_: src.methods.discrepancy.common.kernel.CosineRBFKernel
+n_kernels: 1
+mul_factor: 2.0
+bandwidth: null
+bandwidth_heuristic: "median"

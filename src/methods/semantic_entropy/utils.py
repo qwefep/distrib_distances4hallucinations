@@ -18,9 +18,6 @@ class EntailmentDeberta:
 
     def check_implication(self, text1, text2, *args, **kwargs):
         inputs = self.tokenizer(text1, text2, return_tensors="pt").to(self.device)
-        # The model checks if text1 -> text2, i.e. if text2 follows from text1.
-        # check_implication('The weather is good', 'The weather is good and I like you') --> 1
-        # check_implication('The weather is good and I like you', 'The weather is good') --> 2
         outputs = self.model(**inputs)
         logits = outputs.logits
         # Deberta-mnli returns `neutral` and `entailment` classes at indices 1 and 2.

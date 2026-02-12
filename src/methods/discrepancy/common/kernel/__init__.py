@@ -1,1 +1,7 @@
-from .kernels import CostKernel, RBFKernel
+from .kernels import (
+    CostKernel,
+    RBFKernel,
+    DeepRBFKernel,
+    DeepMulFactorRBFKernel,
+    CosineRBFKernel
+)

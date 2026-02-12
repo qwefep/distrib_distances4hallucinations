@@ -1,0 +1,4 @@
+_target_: src.methods.discrepancy.common.cost_function.CostFunction
+cost_function_exponent: 2
+distance_type: "l_norm"
+p_distance: "inf"

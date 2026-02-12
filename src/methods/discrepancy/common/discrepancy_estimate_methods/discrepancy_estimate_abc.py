@@ -1,25 +1,21 @@
 from abc import ABC, abstractmethod
 import torch
-
+from ..utils import TransformedSample
 class DiscrepancyEstimator(ABC):
 
     @abstractmethod
     def get_discrepancies(
         self,
-        x: torch.Tensor, y: torch.Tensor,
+        sample: TransformedSample,
         **kwargs
     ) -> torch.Tensor:
-        """Calculation of discrepancies between samples x and y.
+        """Calculation of discrepancies between prompt and response.
 
         Parameters
         ----------
-        x: torch.Tensor
-            The first collection of B samples of size P, a tensor of size (B, P, E),
-            where E is the dimension of hidden states.
-        y: torch.Tensor
-            The second collection of B samples of size R, a tensor of size (B, R, E),
-            where E is the dimension of hidden states.
-
+        sample: TransformedSample
+            An instance transformed the prompt and response pair. Contains hidden prompt and response states.
+            
         Returns
         -------
         torch.Tensor

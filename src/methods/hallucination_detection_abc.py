@@ -11,16 +11,17 @@ T = tp.TypeVar("T")
 class HallucinationDetectionMethod(ABC):
     """Abstract class for specifying method signatures and interface of the general hallucination detection methods."""
 
-    @abstractmethod
     def fit(
         self,
         X_train: list[T],
         y_train: pd.Series,
         X_val: tp.Optional[list[T]],
-        y_val: tp.Optional[list[int]]
+        y_val: tp.Optional[list[int]],
+        *args,
+        **kwargs
     ) -> "HallucinationDetectionMethod":
         """Fit the detection model on training data."""
-        pass
+        return X_train, X_val
 
     @abstractmethod
     def predict_score(self, X: list[T]) -> np.ndarray[float]:
@@ -47,7 +48,7 @@ class HallucinationDetectionMethod(ABC):
         best_thr = self.get_threshold(scores, y)
         self.best_thr = best_thr
         
-    def fit_hyperparameters(self, X_val: pd.DataFrame, y_val: pd.Series):
+    def fit_hyperparameters(self, X_val: pd.DataFrame, y_val: pd.Series, *args, **kwargs):
         """Perform hyperparameter tuning on the validation set if needed."""
         pass
 
@@ -102,6 +103,9 @@ class HallucinationDetectionMethod(ABC):
 
         logger.info(f'Selected threshold: {max_thr} with F1 score: {max_f1}')
         return max_thr
+    
+    def reset_hyperparams(self):
+        pass
 
     def reset(self):
         """For supervised models - return the model to the untrained state."""

@@ -2,10 +2,11 @@ _target_: src.methods.discrepancy.common.discrepancy_estimate_methods.Bootstrapp
 kernel: ${kernel}
 unbiased: true
 bootstrap_seed: 42
-n_bootstrap_samples: 5000
+n_bootstrap_samples: 2048
 bootstrap_batch_size: 1024
-discrepancy_type: "reversed p-values"
-bootstrap_type: "wild"
+discrepancy_type: "reversed p-values" # "reversed p-values" # "p-values" # "z_score" # "reversed raw" # "raw"
+bootstrap_type: "wild" # "label_shuffling" # "wild"
 weight_type: "ar"
+iid_dist: "normal" # "rademacher" # "normal"
 ar_rho: null
 ar_effective_length: 1
